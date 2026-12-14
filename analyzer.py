@@ -138,18 +138,22 @@ def money(value, unit="USD"):
 
 def financials(facts):
     """Returns (table text, {metric: latest value})."""
-    lines, latest = [], {}
+    lines, latest, rows = [], {}, []
     for name, tags, unit, instant in METRICS:
         years = last_two_years(facts, tags, unit, instant)
         if len(years) < 2:
             lines.append(f"{name:<20} not reported in a comparable form")
+            rows.append({"metric": name, "prior": None, "latest": None, "change": None})
             continue
         (end0, v0), (end1, v1) = years
         latest[name] = v1
-        change = f"{(v1 - v0) / abs(v0) * 100:+.1f}%" if v0 else "n/a"
+        pct = (v1 - v0) / abs(v0) * 100 if v0 else None
+        change = f"{pct:+.1f}%" if pct is not None else "n/a"
         lines.append(f"{name:<20} {money(v0, unit):>10} ({end0})  ->  "
                      f"{money(v1, unit):>10} ({end1})   {change}")
-    return "\n".join(lines), latest
+        rows.append({"metric": name, "prior": money(v0, unit), "prior_end": end0,
+                     "latest": money(v1, unit), "latest_end": end1, "change": pct})
+    return "\n".join(lines), latest, rows
 
 
 def shares_outstanding(facts):
@@ -173,23 +177,28 @@ def valuation(ticker, facts, latest):
         hist = yf.Ticker(ticker.replace(".", "-")).history(period="1y")
         price, start = hist["Close"].iloc[-1], hist["Close"].iloc[0]
     except Exception as e:
-        return f"Market data unavailable ({e})"
+        return f"Market data unavailable ({e})", {}
 
+    m = {"price": price, "return_1y": (price / start - 1) * 100,
+         "low": hist["Low"].min(), "high": hist["High"].max()}
     lines = [f"{'Share price':<22} ${price:,.2f}",
              f"{'1-year return':<22} {(price / start - 1) * 100:+.1f}%",
              f"{'52-week range':<22} ${hist['Low'].min():,.2f} - ${hist['High'].max():,.2f}"]
     shares = shares_outstanding(facts)
     if shares:
         mcap = price * shares
+        m["market_cap"] = mcap
         lines.append(f"{'Market cap':<22} {money(mcap)}")
         if latest.get("Revenue"):
-            lines.append(f"{'Price / sales':<22} {mcap / latest['Revenue']:.1f}x")
+            m["ps"] = mcap / latest["Revenue"]
+            lines.append(f"{'Price / sales':<22} {m['ps']:.1f}x")
     eps = latest.get("Diluted EPS")
     if eps and eps > 0:
-        lines.append(f"{'P/E (last fiscal yr)':<22} {price / eps:.1f}x")
+        m["pe"] = price / eps
+        lines.append(f"{'P/E (last fiscal yr)':<22} {m['pe']:.1f}x")
     elif eps is not None:
         lines.append(f"{'P/E':<22} n/a (company lost money)")
-    return "\n".join(lines)
+    return "\n".join(lines), m
 
 
 # =====================================================================
@@ -230,7 +239,11 @@ def insider_activity(cik, days=180, max_filings=40):
             lines.append(f"  {label}:")
             for when, name, role, sh, val in sorted(rows, key=lambda r: -r[4])[:3]:
                 lines.append(f"    {when}  {name} ({role}): {sh:,.0f} shares, {money(val)}")
-    return "\n".join(lines)
+    data = {"days": days, "buys": len(buys), "buy_value": total(buys),
+            "sells": len(sells), "sell_value": total(sells),
+            "trades": sorted([("Buy",) + r for r in buys] + [("Sale",) + r for r in sells],
+                             key=lambda r: r[1], reverse=True)}
+    return "\n".join(lines), data
 
 
 # =====================================================================
@@ -335,13 +348,13 @@ def analyze(ticker, log=print):
     log(f"Found {company}")
 
     facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json").json()
-    table, latest = financials(facts)
+    table, latest, fin_rows = financials(facts)
     log("Pulled official financials from the SEC")
 
-    market = valuation(ticker, facts, latest)
+    market, market_data = valuation(ticker, facts, latest)
     log("Got stock price and valuation")
 
-    insiders = insider_activity(cik)
+    insiders, insider_data = insider_activity(cik)
     log("Checked insider trading")
 
     tenks = get_filings(cik, ["10-K"], 2)
@@ -372,7 +385,8 @@ def analyze(ticker, log=print):
                           new_k, old_k, tenq, release)
     return {"ticker": ticker, "company": company, "financials": table,
             "market": market, "insiders": insiders, "filings": filings,
-            "report": report}
+            "report": report, "fin_rows": fin_rows,
+            "market_data": market_data, "insider_data": insider_data}
 
 
 if __name__ == "__main__":   # still works in Colab or the terminal
