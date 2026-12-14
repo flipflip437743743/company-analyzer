@@ -12,7 +12,6 @@ import streamlit as st
 import analyzer
 
 DAILY_LIMIT = 20   # max NEW reports per day across all visitors (protects your API credit)
-EXAMPLES = ["NKE", "MU", "ORCL", "GS", "MSFT"]
 
 st.set_page_config(page_title="Company Analyzer | Equity Research Terminal",
                    page_icon="📈", layout="wide")
@@ -121,13 +120,6 @@ with st.form("search"):
                           label_visibility="collapsed")
     submitted = c2.form_submit_button("ANALYZE ▸", use_container_width=True, type="primary")
 
-ex_cols = st.columns(len(EXAMPLES) + 3)
-ex_cols[0].markdown('<span class="note">TRY:</span>', unsafe_allow_html=True)
-clicked = None
-for col, t in zip(ex_cols[1:], EXAMPLES):
-    if col.button(t, key=f"ex_{t}", use_container_width=True):
-        clicked = t
-
 with st.sidebar:
     st.markdown("### About")
     st.write("Every number in the financials table comes straight from the SEC's XBRL "
@@ -140,7 +132,7 @@ with st.sidebar:
     st.metric("Lookups since last restart", len(state["log"]))
 
 # ---------------------------------------------------------------- run
-request = clicked or (typed.strip().upper() if submitted else None)
+request = typed.strip().upper() if submitted else None
 if request:
     if not re.fullmatch(r"[A-Z][A-Z.\-]{0,5}", request):
         st.error("Please enter a valid ticker, like NKE or BRK.B.")
